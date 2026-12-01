@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: post-delete-secret
+  annotations:
+    argocd.argoproj.io/hook: PostDelete
+type: Opaque
+stringData:
+  username: ""
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: managed-config
+data:
+  value: managed

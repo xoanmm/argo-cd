@@ -123,6 +123,52 @@ func TestPostDeleteHook(t *testing.T) {
 		}))
 }
 
+// An untracked Secret sharing a PostDelete hook's resource key must not affect
+// the application's sync status or appear among its managed resources.
+func TestPostDeleteHookDoesNotTrackUnmanagedSecret(t *testing.T) {
+	ctx := Given(t)
+	const secretName = "post-delete-secret"
+	ctx.
+		Path("post-delete-secret-collision").
+		When().
+		CreateApp().
+		Sync().
+		Then().
+		Expect(SyncStatusIs(SyncStatusCodeSynced)).
+		Expect(ResourceSyncStatusIs("ConfigMap", "managed-config", SyncStatusCodeSynced)).
+		When().
+		And(func() {
+			_, err := KubeClientset.CoreV1().Secrets(ctx.DeploymentNamespace()).Create(t.Context(), &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: secretName},
+				StringData: map[string]string{"username": "admin"},
+			}, metav1.CreateOptions{})
+			require.NoError(t, err)
+		}).
+		Refresh(RefreshTypeNormal).
+		Then().
+		ExpectConsistently(App(func(app *Application) bool {
+			if app.Status.Sync.Status != SyncStatusCodeSynced {
+				return false
+			}
+			managedConfigFound := false
+			for _, resource := range app.Status.Resources {
+				if resource.Kind == "Secret" && resource.Name == secretName && resource.Namespace == ctx.DeploymentNamespace() {
+					return false
+				}
+				if resource.Kind == "ConfigMap" && resource.Name == "managed-config" && resource.Namespace == ctx.DeploymentNamespace() {
+					managedConfigFound = resource.Status == SyncStatusCodeSynced
+				}
+			}
+			return managedConfigFound
+		}), time.Second, 10*time.Second).
+		And(func(_ *Application) {
+			secret, err := KubeClientset.CoreV1().Secrets(ctx.DeploymentNamespace()).Get(t.Context(), secretName, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, []byte("admin"), secret.Data["username"])
+			assert.Empty(t, secret.Annotations[AnnotationKeyHook])
+		})
+}
+
 // make sure that hooks do not appear in "argocd app diff"
 func TestHookDiff(t *testing.T) {
 	ctx := Given(t)
